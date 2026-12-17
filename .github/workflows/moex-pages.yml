@@ -26,6 +26,11 @@ jobs:
       publish: ${{ steps.snapshot.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
+      - name: Diagnose ISS TLS chain
+        continue-on-error: true
+        run: |
+          timeout 15 openssl s_client -connect iss.moex.com:443 -servername iss.moex.com \
+            -verify_hostname iss.moex.com -brief </dev/null
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -49,10 +54,10 @@ jobs:
         shell: bash
         run: |
           args=()
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then args+=(--scheduled); fi
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then args+=(--scheduled); fi
           status=0
           python scripts/export_moex_demo.py --output pages-dist/moex-demo.json "${args[@]}" || status=$?
-          if [[ "$status" == 75 && "$GITHUB_EVENT_NAME" == schedule ]]; then
+          if [[ "$status" == 75 && "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
             echo "No MOEX quotes. Previous Pages deployment retained." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
