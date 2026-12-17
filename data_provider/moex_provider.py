@@ -5,6 +5,7 @@ import copy
 from datetime import date, datetime
 from functools import lru_cache
 import math
+from pathlib import Path
 import re
 import threading
 import time
@@ -18,6 +19,9 @@ from .realtime_types import RealtimeSource, UnifiedRealtimeQuote
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 ISS = "https://iss.moex.com/iss/"
+# https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt
+# SHA256 D26D2D0231B7C39F92CC738512BA54103519E4405D68B5BD703E9788CA8ECF31
+ISS_CA = Path(__file__).with_name("moex_root.pem")
 
 
 def is_moex(code: str) -> bool:
@@ -63,6 +67,7 @@ class MOEXProvider(BaseFetcher):
         self._cache = {}
         self._lock = threading.RLock()
         self._next_request = 0.0
+        self._iss_ca = None
 
     def get(self, path, **params):
         params = {"iss.meta": "off", **params}
@@ -76,7 +81,15 @@ class MOEXProvider(BaseFetcher):
                 self._next_request = time.monotonic() + self.interval
                 response = None
                 try:
-                    response = self.session.get(ISS + path, params=params, timeout=(5, 20))
+                    options = dict(params=params, timeout=(5, 20), allow_redirects=False)
+                    try:
+                        response = self.session.get(ISS + path, verify=self._iss_ca, **options)
+                    except requests.exceptions.SSLError as exc:
+                        # Keep normal trust for other sites and never follow redirects with this CA.
+                        if self._iss_ca or "CERTIFICATE_VERIFY_FAILED" not in str(exc):
+                            raise
+                        response = self.session.get(ISS + path, verify=str(ISS_CA), **options)
+                        self._iss_ca = str(ISS_CA)
                     if response.status_code == 429 or response.status_code >= 500:
                         if attempt + 1 < self.retries:
                             retry = number(response.headers.get("Retry-After"))

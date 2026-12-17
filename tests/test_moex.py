@@ -405,3 +405,16 @@ def test_iss_status_visible_after_retries():
     session.get.return_value = response({}, 503)
     with pytest.raises(DataFetchError, match="HTTP 503"):
         MOEXProvider(session=session, retries=1).get("securities/SBER.json")
+
+
+def test_iss_tls_fallback_is_verified_and_scoped():
+    from data_provider.moex_provider import ISS_CA
+    session = Mock()
+    session.get.side_effect = [requests.exceptions.SSLError("CERTIFICATE_VERIFY_FAILED"),
+                               response({}), response({})]
+    provider = MOEXProvider(session=session, interval=0, retries=1)
+    provider.get("securities/SBER.json")
+    provider.get("securities/IMOEX.json")
+    assert ISS_CA.is_file()
+    assert [c.kwargs["verify"] for c in session.get.call_args_list] == [None, str(ISS_CA), str(ISS_CA)]
+    assert all(c.kwargs["allow_redirects"] is False for c in session.get.call_args_list)
