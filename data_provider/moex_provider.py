@@ -74,6 +74,7 @@ class MOEXProvider(BaseFetcher):
             for attempt in range(self.retries):
                 time.sleep(max(0, self._next_request - time.monotonic()))
                 self._next_request = time.monotonic() + self.interval
+                response = None
                 try:
                     response = self.session.get(ISS + path, params=params, timeout=(5, 20))
                     if response.status_code == 429 or response.status_code >= 500:
@@ -81,6 +82,8 @@ class MOEXProvider(BaseFetcher):
                             retry = number(response.headers.get("Retry-After"))
                             time.sleep(min(10, max(0, retry if retry is not None else 2 ** attempt)))
                             continue
+                    if response.status_code >= 400:
+                        raise DataFetchError(f"MOEX ISS: HTTP {response.status_code} ({path})")
                     response.raise_for_status()
                     result = response.json()
                     if not isinstance(result, dict):
@@ -92,10 +95,11 @@ class MOEXProvider(BaseFetcher):
                     return copy.deepcopy(result)
                 except (requests.Timeout, requests.ConnectionError) as exc:
                     if attempt + 1 == self.retries:
-                        raise DataFetchError("MOEX ISS временно недоступен") from exc
+                        raise DataFetchError(f"MOEX ISS: {type(exc).__name__} ({path})") from exc
                     time.sleep(min(10, 2 ** attempt))
                 except (requests.RequestException, ValueError) as exc:
-                    raise DataFetchError("Некорректный ответ MOEX ISS") from exc
+                    status = response.status_code if response is not None else "unknown"
+                    raise DataFetchError(f"MOEX ISS: {type(exc).__name__}, HTTP {status} ({path})") from exc
             raise DataFetchError("MOEX ISS: исчерпаны повторные запросы")
 
     def pages(self, path, block, *, start_key="start", **params):

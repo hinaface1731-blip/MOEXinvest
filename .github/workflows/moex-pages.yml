@@ -22,6 +22,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      publish: ${{ steps.snapshot.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,12 +44,28 @@ jobs:
         env:
           VITE_MOEX_DEMO: 'true'
       # No secrets or portfolio state are made available to this job.
-      - run: python scripts/export_moex_demo.py --output pages-dist/moex-demo.json
+      - name: Export public MOEX snapshot
+        id: snapshot
+        shell: bash
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then args+=(--scheduled); fi
+          status=0
+          python scripts/export_moex_demo.py --output pages-dist/moex-demo.json "${args[@]}" || status=$?
+          if [[ "$status" == 75 && "$GITHUB_EVENT_NAME" == schedule ]]; then
+            echo "No MOEX quotes. Previous Pages deployment retained." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
+          test -s pages-dist/moex-demo.json
+          echo "publish=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
+        if: steps.snapshot.outputs.publish == 'true'
         with:
           path: pages-dist
   deploy:
     needs: build
+    if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write

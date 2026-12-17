@@ -384,3 +384,24 @@ def test_live_moex_contract():
     q = p.snapshot('SBER')
     assert q['secid'] == 'SBER' and q['isin'] == 'RU0009029540'
     assert p.bond_schedule('26248')['coupons']
+
+
+def test_public_export_preserves_snapshot_on_outage(tmp_path, capsys):
+    from scripts.export_moex_demo import export
+    output = tmp_path / "public.json"
+    output.write_text("previous")
+    with patch("scripts.export_moex_demo.MOEXService") as factory:
+        factory.return_value.market.return_value = {
+            "instruments": [], "errors": [{"symbol": "SBER", "error": "HTTP 503"}]}
+        assert export(output, scheduled=True) is False
+        assert "SBER: HTTP 503" in capsys.readouterr().err
+        with pytest.raises(RuntimeError, match="No real market data"):
+            export(output)
+        assert output.read_text() == "previous"
+
+
+def test_iss_status_visible_after_retries():
+    session = Mock()
+    session.get.return_value = response({}, 503)
+    with pytest.raises(DataFetchError, match="HTTP 503"):
+        MOEXProvider(session=session, retries=1).get("securities/SBER.json")

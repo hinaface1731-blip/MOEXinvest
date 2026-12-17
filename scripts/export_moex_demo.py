@@ -13,13 +13,18 @@ from src.services.moex_service import MOEXService, ROOT
 from src.services.russian_macro import russian_macro
 
 
-def export(destination):
+def export(destination, *, scheduled=False):
     service = MOEXService()
     # Deliberately ignore local user watchlists and all runtime report/portfolio files.
     configured = json.loads((ROOT / "config/moex_watchlist.json").read_text(encoding="utf-8"))
     public_watch = {key: configured[key] for key in ("equities", "bonds", "indices")}
     market = service.market(watch=public_watch)
+    for failure in market["errors"]:
+        print(f"MOEX {failure['symbol']}: {failure['error']}", file=sys.stderr)
     if not market["instruments"]:
+        if scheduled and market["errors"]:
+            print("::warning::MOEX returned no quotes. Skipping publication and retaining the previous deployment.")
+            return False
         raise RuntimeError("No real market data; refusing to publish an empty or synthetic snapshot")
     instruments = {}
     for q in market["instruments"]:
@@ -33,9 +38,13 @@ def export(destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(public, ensure_ascii=False, allow_nan=False), encoding="utf-8")
     print(f"Exported {len(instruments)} instruments to {destination}")
+    return True
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
-    export(parser.parse_args().output)
+    parser.add_argument("--scheduled", action="store_true")
+    args = parser.parse_args()
+    if not export(args.output, scheduled=args.scheduled):
+        sys.exit(75)  # Temporary failure, handled by the scheduled Pages workflow.
